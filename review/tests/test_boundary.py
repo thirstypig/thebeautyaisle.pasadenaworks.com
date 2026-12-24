@@ -49,7 +49,7 @@ class Boundary(unittest.TestCase):
                     self.assertIn(node.attr, api, f"{rel}: uses review.{node.attr} (not in __all__)")
 
     def test_host_code_carries_no_review_knowledge(self):
-        banned = re.compile(r"workers\.dev|overlay\.js|gate\.js|KARMART_REVIEW|Feedback|vr-tab|KM_PASSPHRASE", re.I)
+        banned = re.compile(r"workers\.dev|overlay\.js|gate\.js|KARMART_REVIEW|Feedback|vr-tab|KM_PASSPHRASE|nodding", re.I)
         for path in host_files((".py", ".js", ".yml", ".yaml")):
             rel = os.path.relpath(path, ROOT)
             with open(path, encoding="utf-8") as f:

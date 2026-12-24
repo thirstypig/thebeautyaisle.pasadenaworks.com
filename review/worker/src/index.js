@@ -1,4 +1,5 @@
-// Review comments for the KARMART staging copy (https://karmart.pasadenaworks.com).
+// Review comments for the KARMART staging copy (now https://thebeautyaisle.pasadenaworks.com).
+// RETIRED 2026-12-24: read-only (writes get 410); feedback lives in Nodding (site thebeautyaisle).
 //
 //   GET  /comments?thread=home:en:home   → { comments: [...] } newest first
 //   GET  /comments/all                 → { threads: [{ thread, comments }] } every page with comments
@@ -60,6 +61,9 @@ export default {
     // Browsers from any other origin get no CORS headers and are refused outright.
     // (This stops other sites, not curl: the endpoint is open by design.)
     if (!corsHeaders) return json({ error: "Origin not allowed" }, 403);
+    // Retired 2026-12-24: feedback moved to Nodding. Read-only for two weeks, then the owner decides
+    // about deleting this Worker. Every write is refused before its body is read.
+    if (request.method === "POST") return json({ error: "Feedback has moved to Nodding; these comments are read-only" }, 410, corsHeaders);
     if (url.pathname === "/comments/all") {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405, { ...corsHeaders, Allow: "GET, OPTIONS" });

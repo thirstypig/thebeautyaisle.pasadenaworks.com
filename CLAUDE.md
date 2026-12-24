@@ -1,7 +1,9 @@
-# karmart.pasadenaworks.com
+# thebeautyaisle.pasadenaworks.com (was karmart.pasadenaworks.com)
 
-Static staging copy of the **live** Shopify store (karmart.shop) for team copy review, with a
-slide-out Feedback panel (page comments + click-to-place pins).
+Static staging copy of the **live** Shopify store (karmart.shop) for team copy review, with
+Nodding's Feedback tab (page comments + click-to-place pins). Renamed from karmart.pasadenaworks.com
+to thebeautyaisle.pasadenaworks.com on 2026-12-24 (owner's rebrand); a Cloudflare redirect rule sends
+the old address to the new one, and GitHub forwards the old repo name.
 
 ## Staging mirrors the LIVE store
 
@@ -22,11 +24,11 @@ by all themes, so they are always the live ones. Commit the `THEME_ID` change so
 
 ## Current status
 
-Live and in use-ready (2026-12-01): passphrase gate, Feedback panel with instructions, pins,
-reviewer names, addressed workflow, `/review/` list, daily re-sync, phone layout fixed.
+On Nodding since 2026-12-24: every page behind Nodding's sign-in, Feedback tab and pins from Nodding,
+daily re-sync. Renamed to thebeautyaisle.pasadenaworks.com the same day.
 Theme: **live** (owner's choice 2026-12-01; switch `THEME_ID` when a draft needs review).
-Waiting on the owner: a real-iPhone check (pin + mark addressed); team invite not sent yet.
-Offered, not chosen yet: new-comment email alerts, admin delete button on `/review/`.
+Waiting on the owner: adding the team as reviewers in Nodding's admin; a real-iPhone check.
+Email alerts are Nodding's daily digest; comments are resolved in Nodding's admin Inbox.
 
 ## Traps (learned the hard way)
 
@@ -53,13 +55,12 @@ Output: `site/` (73 pages + `manifest.json` listing path, file and title for eac
 Two builds of an unchanged store are byte-identical (per-request Shopify IDs and the analytics
 beacon are stripped), so a diff in `site/` means the live store changed. Fetches retry on
 Shopify's HTTP 429 throttling.
-**Passphrase gate is on** for every page and `/review/` (the team has the word). Only its salted
-SHA-256 is committed (`GATE_HASH` in `review/__init__.py`), because the repo is public. To change it:
-`KM_PASSPHRASE=newword python3 -c 'import review; print(review._hash())'`, paste the result into
-`GATE_HASH`, rebuild, push. It is a courtesy lock, not security: the HTML is public and a short word
-can be cracked from its hash. Comments are also readable straight from the Worker.
+**Nodding's sign-in covers every page** (since 2026-12-24). Each page carries Nodding's hiding line
+and tag (from `review.head_tags`), so it stays blank until Nodding confirms a signed-in reviewer.
+There is no passphrase any more; reviewers are added in Nodding's admin (site key `thebeautyaisle`).
+The Nodding site's **Sign-in gate** setting must stay on: with it off, the page would open for anyone.
 
-Local test: `python3 -m http.server 8765 -d site` → http://localhost:8765 (the Worker allows that origin).
+Local test: `python3 -m http.server 8765 -d site` → http://localhost:8765 (on Nodding's address list for this site).
 
 ## Deploy
 
@@ -67,11 +68,11 @@ Local test: `python3 -m http.server 8765 -d site` → http://localhost:8765 (the
 - **Automatic re-sync:** the same workflow runs daily at 13:00 UTC, and on "Run workflow" in the
   Actions tab. Those runs do `build.py --refresh`, run the tests, commit `site/` if the live store
   changed, and deploy. A push deploys `site/` exactly as committed (no rebuild).
-  Custom domain `karmart.pasadenaworks.com` (CNAME → thirstypig.github.io), HTTPS enforced.
+  Custom domain `thebeautyaisle.pasadenaworks.com` (CNAME → thirstypig.github.io, DNS only), HTTPS enforced.
+  The old `karmart.pasadenaworks.com` record is proxied by Cloudflare and 301-redirects to it (zone redirect rule).
   `site/` is committed, so always rebuild before pushing.
-- **Worker:** `cd review/worker && npm test && npx wrangler deploy`.
-  Admin key (marks comments addressed): Worker secret `ADMIN_KEY`, set with
-  `npx wrangler secret put ADMIN_KEY`. Not stored in the repo; setting a new one replaces the old.
+- **Old Worker** (`review/worker/`, retired 2026-12-24): read-only, kept two weeks, then the owner
+  decides about deleting it. Never delete it or its KV namespace without the owner's decision.
 
 ## Feature module isolation
 
@@ -86,53 +87,30 @@ import review submodules or mention the Worker URL, the browser scripts, or pane
 move the logic into `review/`; don't widen the allowlist casually.
 
 Deleting the feature = delete `review/`, the `import review` line, and the two calls.
-The banner hint ("Comment with the Feedback tab.") is added by `overlay.js`, so it goes too.
 
 ```
 review/
-  __init__.py      public API + Worker URL, thread keys, banner hint (only Python entry point)
-  overlay.js       Feedback panel + pins + "How to give feedback" (browser); hides addressed comments
-  all.html         template for /review/: all comments, open/addressed, admin controls
-  gate.js          passphrase gate (browser), on pages and /review/
-  tests/           boundary, thread keys, overlay-vs-build key match
-  worker/          Cloudflare Worker "karmart-review" (src/, test/, wrangler.toml)
+  __init__.py      public API: Nodding's hiding line + tag for every page, and the /review/ pointer page
+  tests/           boundary, every built page covered and carrying Nodding, nothing of the old lock left
+  worker/          old Cloudflare Worker "karmart-review" (retired, read-only; src/, test/, wrangler.toml)
 ```
 
 ## Test
 
 ```sh
 python3 -m unittest discover -s review/tests -t .
-node --test review/tests/*.mjs review/worker/test/*.js
+node --test review/worker/test/*.js
 ```
 
 ## Where comments are stored
 
-- Worker: `karmart-review`, https://karmart-review.jimmyc316.workers.dev
-  (`GET`/`POST /comments`, `GET /comments/all`, admin: `GET /comments/admin`, `POST /comments/addressed`).
-- **All feedback in one place:** https://karmart.pasadenaworks.com/review/ lists every comment,
-  grouped by page, filterable by name, page or text. Each page link opens with the panel open
-  (`?feedback`). A brand-new page's comments can take ~60 s to appear there (KV list caching).
-- **Addressed workflow:** after a fix is published in Shopify, open `/review/`, press "Admin" at the
-  bottom, enter the admin key (remembered in that browser), pick the date the fix went live, and press
-  "Mark addressed". The comment disappears from its page's panel (and its pin), but stays on
-  `/review/` with "Commented <date> · Fixed on Shopify <date>". "Reopen" undoes it. Pin numbers count
-  addressed pins too, so they never shift.
-- Every comment carries the reviewer's `name` (required, max 60 chars, not verified;
-  remembered per browser).
-- Storage: Cloudflare KV namespace `karmart-review-COMMENTS` (id `4d25252912594ecbb9245128bf687c0e`),
-  dedicated to this project (separate from VIPOK).
-- One KV key per page: `<page>:en:home`, e.g. `home:en:home`, `p-5610878179:en:home` (product id),
-  `c-all-p2:en:home`. The value is a JSON array of `{id, name, text, createdAt, xPercent?, yPercent?, addressedAt?}` (`addressedAt` = "YYYY-MM-DD").
-  `site/review/threads.json` maps each key to its page.
-- CORS allows only `https://karmart.pasadenaworks.com` and `http://localhost:8765`.
-- There is no delete API. To remove comments (from `review/worker/`):
-  ```sh
-  npx wrangler kv key list   --binding COMMENTS --remote
-  npx wrangler kv key get    "<thread>" --binding COMMENTS --remote
-  npx wrangler kv key delete "<thread>" --binding COMMENTS --remote   # deletes the whole page thread
-  ```
-  To remove a single comment, `get` the array, edit it, and `put` it back. Reads may serve the old
-  value for up to ~60 s after a change (KV edge caching).
+- **Nodding** (since 2026-12-24): nodding.pasadenaworks.com, site key `thebeautyaisle`. Comments,
+  pins and reviewers are in Nodding's admin; the daily digest covers this site unless its Daily
+  digest switch is off. "Addressed on Shopify" is now **Resolve** in the admin Inbox with a note
+  such as "Fixed on Shopify Dec 28".
+- `/review/` is a short page saying feedback now lives in the Feedback tab (kept so old links work).
+- The old Worker `karmart-review` and KV `karmart-review-COMMENTS` held 0 comments at the move
+  (checked 2026-12-24). They stay up read-only for two weeks; only the owner decides about deleting.
 
 ## Status file
 
