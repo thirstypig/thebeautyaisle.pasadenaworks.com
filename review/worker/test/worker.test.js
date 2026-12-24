@@ -53,26 +53,22 @@ test("newestFirst sorts by createdAt descending", () => {
   assert.deepEqual(newestFirst(list).map(c => c.createdAt[12]), ["3", "2", "1"]);
 });
 
-test("POST then GET round-trips, newest first, stored under the thread key", async () => {
-  const kv = fakeKV();
-  const a = await worker.fetch(req("/comments", { method: "POST", body: { name: "Ann", thread: "index:en:portal", text: "first" } }), env(kv));
-  assert.equal(a.status, 201);
+test("read-only since the move to Nodding (2026-12-24): POST is 410 Gone and stores nothing; GET still reads", async () => {
+  const kv = fakeKV({ "index:en:portal": JSON.stringify([{ id: "1", name: "Ann", text: "first", createdAt: "2026-12-01T00:00:00.000Z" }]) });
+  const a = await worker.fetch(req("/comments", { method: "POST", body: { name: "Ann", thread: "index:en:portal", text: "second" } }), env(kv));
+  assert.equal(a.status, 410);
   assert.equal(a.headers.get("Access-Control-Allow-Origin"), ORIGIN);
-  await new Promise(r => setTimeout(r, 2));
-  await worker.fetch(req("/comments", { method: "POST", body: { name: "Ann", thread: "index:en:portal", text: "second", xPercent: 50, yPercent: 20 } }), env(kv));
-  assert.deepEqual([...kv.store.keys()], ["index:en:portal"]);
-  const res = await worker.fetch(req("/comments?thread=index:en:portal"), env(kv));
-  const { comments } = await res.json();
-  assert.deepEqual(comments.map(c => c.text), ["second", "first"]);
-  assert.equal(comments[0].yPercent, 20);
+  assert.match((await a.json()).error, /Nodding/);
+  const { comments } = await (await worker.fetch(req("/comments?thread=index:en:portal"), env(kv))).json();
+  assert.deepEqual(comments.map(c => c.text), ["first"]);
 });
 
-test("invalid thread cannot read or write other keys", async () => {
+test("invalid thread cannot read other keys, and nothing can be written", async () => {
   const kv = fakeKV({ secret: '["nope"]' });
   assert.equal((await worker.fetch(req("/comments?thread=secret"), env(kv))).status, 400);
   assert.equal((await worker.fetch(req("/comments"), env(kv))).status, 400);
   const w = await worker.fetch(req("/comments", { method: "POST", body: { name: "Ann", thread: "secret", text: "x" } }), env(kv));
-  assert.equal(w.status, 400);
+  assert.equal(w.status, 410);
   assert.equal(kv.store.get("secret"), '["nope"]');
 });
 
@@ -87,14 +83,13 @@ test("CORS: other origins are refused; preflight works", async () => {
   assert.match(pre.headers.get("Access-Control-Allow-Methods"), /POST/);
 });
 
-test("bad JSON, huge bodies, full threads and other methods are rejected", async () => {
+test("any write is refused before it's read; other methods and paths are rejected", async () => {
   const kv = fakeKV();
-  assert.equal((await worker.fetch(req("/comments", { method: "POST", body: "{nope" }), env(kv))).status, 400);
-  assert.equal((await worker.fetch(req("/comments", { method: "POST", body: "x".repeat(9000) }), env(kv))).status, 413);
+  assert.equal((await worker.fetch(req("/comments", { method: "POST", body: "{nope" }), env(kv))).status, 410);
+  assert.equal((await worker.fetch(req("/comments", { method: "POST", body: "x".repeat(9000) }), env(kv))).status, 410);
   assert.equal((await worker.fetch(req("/comments", { method: "DELETE" }), env(kv))).status, 405);
   assert.equal((await worker.fetch(req("/other"), env(kv))).status, 404);
-  const full = fakeKV({ "index:en:home": JSON.stringify(Array.from({ length: MAX_PER_THREAD }, (_, i) => ({ id: String(i), text: "x", createdAt: "t" }))) });
-  assert.equal((await worker.fetch(req("/comments", { method: "POST", body: { name: "Ann", thread: "index:en:home", text: "one more" } }), env(full))).status, 409);
+  assert.equal(kv.store.size, 0);
 });
 
 test("corrupt stored value reads as empty", async () => {
@@ -125,17 +120,17 @@ test("name is required, trimmed, whitespace-collapsed and length-capped", () => 
 });
 
 test("GET /comments/all returns every non-empty valid thread, newest first, and skips foreign keys", async () => {
-  const kv = fakeKV({ secret: '["nope"]', "c-all:en:home": "[]" });
-  await worker.fetch(req("/comments", { method: "POST", body: { name: "Ann", thread: "home:en:home", text: "one" } }), env(kv));
-  await new Promise(r => setTimeout(r, 2));
-  await worker.fetch(req("/comments", { method: "POST", body: { name: "Bo", thread: "home:en:home", text: "two" } }), env(kv));
-  await worker.fetch(req("/comments", { method: "POST", body: { name: "Bo", thread: "p-1:en:home", text: "pin", xPercent: 1, yPercent: 2 } }), env(kv));
+  // Seeded directly: the Worker is read-only since 2026-12-24, so nothing can be posted.
+  const kv = fakeKV({ secret: '["nope"]', "c-all:en:home": "[]",
+    "home:en:home": JSON.stringify([{ id: "1", name: "Ann", text: "one", createdAt: "2026-12-01T00:00:00.000Z" },
+      { id: "2", name: "Bo", text: "two", createdAt: "2026-12-01T00:00:01.000Z" }]),
+    "p-1:en:home": JSON.stringify([{ id: "3", name: "Bo", text: "pin", createdAt: "2026-12-01T00:00:02.000Z", xPercent: 1, yPercent: 2 }]) });
   const res = await worker.fetch(req("/comments/all"), env(kv));
   assert.equal(res.status, 200);
   const { threads } = await res.json();
   assert.deepEqual(threads.map(t => t.thread).sort(), ["home:en:home", "p-1:en:home"]);
   assert.deepEqual(threads.find(t => t.thread === "home:en:home").comments.map(c => `${c.name}:${c.text}`), ["Bo:two", "Ann:one"]);
-  assert.equal((await worker.fetch(req("/comments/all", { method: "POST", body: "{}" }), env(kv))).status, 405);
+  assert.equal((await worker.fetch(req("/comments/all", { method: "POST", body: "{}" }), env(kv))).status, 410);
   assert.equal((await worker.fetch(req("/comments/all", { origin: "https://evil.example" }), env(kv))).status, 403);
 });
 
@@ -163,32 +158,19 @@ test("isAdmin needs the exact key, and nobody is admin when the secret is unset"
   assert.ok(!isAdmin("Bearer short", "short"));
 });
 
-test("addressed: admin stamps and reopens a comment; others get 401; it stays in /comments/all", async () => {
-  const kv = fakeKV();
-  const post = await worker.fetch(req("/comments", { method: "POST", body: { name: "Ann", thread: "home:en:home", text: "fix this" } }), adminEnv(kv));
-  const { comment } = await post.json();
-  const mark = (auth, date = "2026-11-30") => worker.fetch(req("/comments/addressed",
-    { method: "POST", auth, body: { thread: "home:en:home", id: comment.id, date } }), adminEnv(kv));
-  assert.equal((await mark(undefined)).status, 401);
-  assert.equal((await mark("wrong-key-wrong-key-xx")).status, 401);
-  assert.equal((await worker.fetch(req("/comments/addressed", { method: "POST", auth: KEY, body: { thread: "home:en:home", id: comment.id, date: "2026-11-30" } }), env(kv))).status, 401, "no secret = no admin");
-  const ok = await mark(KEY);
-  assert.equal(ok.status, 200);
-  assert.equal((await ok.json()).comment.addressedAt, "2026-11-30");
+test("addressed: refused even with the admin key (410); stored comments stay readable in /comments/all", async () => {
+  const kv = fakeKV({ "home:en:home": JSON.stringify([{ id: "c1", name: "Ann", text: "fix this", createdAt: "2026-12-01T00:00:00.000Z" }]) });
+  const res = await worker.fetch(req("/comments/addressed", { method: "POST", auth: KEY, body: { thread: "home:en:home", id: "c1", date: "2026-11-30" } }), adminEnv(kv));
+  assert.equal(res.status, 410);
   const all = await (await worker.fetch(req("/comments/all"), adminEnv(kv))).json();
-  assert.equal(all.threads[0].comments[0].addressedAt, "2026-11-30");
-  const reopen = await mark(KEY, null);
-  assert.equal((await reopen.json()).comment.addressedAt, undefined);
-  const missing = await worker.fetch(req("/comments/addressed", { method: "POST", auth: KEY, body: { thread: "home:en:home", id: "nope", date: null } }), adminEnv(kv));
-  assert.equal(missing.status, 404);
-  assert.equal((await mark(KEY, "2026-02-31")).status, 400);
+  assert.equal(all.threads[0].comments[0].addressedAt, undefined);
 });
 
 test("GET /comments/admin checks the key; preflight allows Authorization", async () => {
   const kv = fakeKV();
   assert.equal((await worker.fetch(req("/comments/admin", { auth: KEY }), adminEnv(kv))).status, 200);
   assert.equal((await worker.fetch(req("/comments/admin", { auth: "nope" }), adminEnv(kv))).status, 401);
-  assert.equal((await worker.fetch(req("/comments/admin", { method: "POST", auth: KEY }), adminEnv(kv))).status, 405);
+  assert.equal((await worker.fetch(req("/comments/admin", { method: "POST", auth: KEY }), adminEnv(kv))).status, 410);
   const pre = await worker.fetch(req("/comments/addressed", { method: "OPTIONS" }), adminEnv(kv));
   assert.equal(pre.status, 204);
   assert.match(pre.headers.get("Access-Control-Allow-Headers"), /Authorization/);

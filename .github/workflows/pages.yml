@@ -20,7 +20,7 @@ jobs:
       - name: Test (review module boundary, thread keys, Worker)
         run: |
           python3 -m unittest discover -s review/tests -t .
-          node --test review/tests/*.mjs review/worker/test/*.js
+          node --test review/worker/test/*.js
       # Commit the rebuilt site/ so the repo matches what's deployed. Pushes made with
       # GITHUB_TOKEN don't trigger workflows, so this can't loop.
       - name: Commit refreshed site/

@@ -188,7 +188,7 @@ for path, rel in pages.items():
 
 review.copy_assets(OUT, manifest, product_ids)
 
-open(os.path.join(OUT, "CNAME"), "w").write("karmart.pasadenaworks.com\n")
+open(os.path.join(OUT, "CNAME"), "w").write("thebeautyaisle.pasadenaworks.com\n")
 open(os.path.join(OUT, ".nojekyll"), "w").write("")
 open(os.path.join(OUT, "robots.txt"), "w").write("User-agent: *\nDisallow: /\n")
 open(os.path.join(OUT, "404.html"), "w").write(
